@@ -1,0 +1,23 @@
+name: alex-status-service
+
+services:
+  app:
+    image: ghcr.io/aleteya-team/alex-status-service:${APP_IMAGE_TAG}
+    container_name: alex-status-service
+    restart: unless-stopped
+    ports:
+      - "${APP_PUBLIC_PORT:-8080}:8000"
+      - "100.99.120.4:18000:8000"
+    labels:
+      alex_service: "alex-status-service"
+    networks:
+      - alex-exam-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+networks:
+  alex-exam-net:
+    external: true

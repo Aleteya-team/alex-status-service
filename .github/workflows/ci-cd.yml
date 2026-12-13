@@ -1,0 +1,143 @@
+name: ALEX Status Service CI/CD
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      APP_PUBLIC_PORT:
+        description: "Публичный TCP-порт приложения для экзаменационной проверки (8080 или 18080)"
+        required: true
+        default: "18080"
+        type: string
+
+concurrency:
+  group: deploy-alex-status-service
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/aleteya-team/alex-status-service
+
+jobs:
+  lint:
+    if: github.event_name == 'push'
+    runs-on: [ self-hosted, devops-ryazhskikh ]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Ruff lint check
+        run: ruff check src tests
+
+  build:
+    if: github.event_name == 'push'
+    needs: lint
+    runs-on: [ self-hosted, devops-ryazhskikh ]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image without publishing
+        run: |
+          docker build -t "${IMAGE_NAME}:${{ github.sha }}" .
+          docker save -o alex-status-service.tar "${IMAGE_NAME}:${{ github.sha }}"
+
+      - name: Upload built image archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-archive-${{ github.sha }}
+          path: alex-status-service.tar
+          retention-days: 1
+
+  scan:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: [ self-hosted, devops-ryazhskikh ]
+    steps:
+      - name: Download built image archive
+        uses: actions/download-artifact@v4
+        with:
+          name: image-archive-${{ github.sha }}
+
+      - name: Run Trivy image vulnerability scan
+        run: |
+          trivy image --severity HIGH,CRITICAL --exit-code 1 --format json --output trivy-report.json --input alex-status-service.tar
+
+      - name: Upload Trivy scan report (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report-${{ github.sha }}
+          path: trivy-report.json
+          retention-days: 7
+          if-no-files-found: warn
+
+  publish:
+    if: github.event_name == 'push'
+    needs: scan
+    runs-on: [ self-hosted, devops-ryazhskikh ]
+    steps:
+      - name: Download verified image archive
+        uses: actions/download-artifact@v4
+        with:
+          name: image-archive-${{ github.sha }}
+
+      - name: Load and push exact verified image to GHCR
+        run: |
+          docker load -i alex-status-service.tar
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "${IMAGE_NAME}:${{ github.sha }}"
+          docker logout ghcr.io
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: publish
+    runs-on: [ self-hosted, devops-ryazhskikh ]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy verified commit image to port 8080
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PUBLIC_HOST: ${{ secrets.DEPLOY_PUBLIC_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GHCR_READ_USER: ${{ secrets.GHCR_READ_USER }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          APP_IMAGE_TAG: ${{ github.sha }}
+          APP_PUBLIC_PORT: "8080"
+        run: bash scripts/deploy.sh
+
+  deploy_exam:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [ self-hosted, devops-ryazhskikh ]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate APP_PUBLIC_PORT whitelist
+        run: |
+          PORT="${{ inputs.APP_PUBLIC_PORT }}"
+          if [ "$PORT" != "8080" ] && [ "$PORT" != "18080" ]; then
+            echo "Invalid APP_PUBLIC_PORT='$PORT'. Allowed: 8080 or 18080." >&2
+            exit 1
+          fi
+
+      - name: Deploy existing commit image to requested port
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PUBLIC_HOST: ${{ secrets.DEPLOY_PUBLIC_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GHCR_READ_USER: ${{ secrets.GHCR_READ_USER }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          APP_IMAGE_TAG: ${{ github.sha }}
+          APP_PUBLIC_PORT: ${{ inputs.APP_PUBLIC_PORT }}
+        run: bash scripts/deploy.sh

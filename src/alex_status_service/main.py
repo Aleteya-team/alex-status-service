@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os  # Намеренный F401 для демонстрации остановки CI на этапе lint (Ruff)
 import sys
 import time
 from datetime import UTC, datetime
@@ -12,7 +11,7 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, Request, Response
 
 SERVICE_NAME = "alex-status-service"
-SERVICE_VERSION = "1.0.0"
+SERVICE_VERSION = "1.0.1"
 
 
 class _JsonLogFormatter(logging.Formatter):

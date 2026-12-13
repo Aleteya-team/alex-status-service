@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alex-status-service"
-version = "1.0.0"
+version = "1.0.1"
 description = "Лёгкий HTTP-сервис статуса и наблюдаемости ALEX для DevOps CI/CD."
 readme = "README.md"
 requires-python = ">=3.11"

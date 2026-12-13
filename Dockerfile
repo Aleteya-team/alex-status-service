@@ -1,19 +1,35 @@
-FROM python:3.11-slim
+FROM python:3.12-alpine AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-WORKDIR /app
+WORKDIR /build
 
-RUN groupadd --gid 10001 appgroup \
-    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
+RUN apk upgrade --no-cache \
+    && python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --upgrade pip setuptools wheel
 
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-RUN pip install --no-cache-dir . \
-    && chown -R appuser:appgroup /app
+RUN /opt/venv/bin/pip install . \
+    && /opt/venv/bin/pip uninstall -y pip setuptools wheel
+
+FROM python:3.12-alpine
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /app
+
+RUN apk upgrade --no-cache \
+    && addgroup -g 10001 -S appgroup \
+    && adduser -u 10001 -S appuser -G appgroup
+
+COPY --from=builder --chown=appuser:appgroup /opt/venv /opt/venv
+COPY --chown=appuser:appgroup src ./src
 
 USER appuser
 
